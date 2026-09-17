@@ -31,16 +31,21 @@ const treeIcon = L.icon({
 const MyMapParco = ({ currentLang }) => {
   const mapRef = useRef(null);
   const userMarkerRef = useRef(null);
+  const treesLayerRef = useRef(null);
+  const firstFixRef = useRef(true);       // centra la mappa solo al primo fix GPS
+  const loadingTimerRef = useRef(null);   // fallback per togliere l'overlay di caricamento
   const [isLoading, setIsLoading] = useState(true);
   const [trees, setTrees] = useState([]);
   const [selectedTree, setSelectedTree] = useState(null);
   const [treeDetails, setTreeDetails] = useState(null);
-  const [userPosition, setUserPosition] = useState(null);
 
   useEffect(() => {
     if (!mapRef.current) {
-      const map = L.map('map-container', { zoom: 15 });
-      
+      // Centro di default (Castello di Cavour): evita la mappa vuota quando la
+      // geolocalizzazione è negata o non disponibile.
+      const DEFAULT_CENTER = [44.94966489416002, 7.773272699380522];
+      const map = L.map('map-container').setView(DEFAULT_CENTER, 15);
+
       const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
       });
@@ -50,18 +55,9 @@ const MyMapParco = ({ currentLang }) => {
       });
       tileLayer.addTo(map);
 
-      map.locate({ setView: true, maxZoom: 15 });
-      
-      map.on('locationfound', (e) => {
-        setUserPosition(e.latlng);
-        map.setView(e.latlng, 15);
-        updateUserMarker(e.latlng);
-        setTimeout(() => {
-          map.invalidateSize();
-        }, 300);
-      });
-
-      map.on('locationerror', onLocationError);
+      // Fallback: se l'evento 'load' dei tile non scatta (rete lenta), togli
+      // comunque l'overlay di caricamento dopo 5s per non lasciarlo bloccato.
+      loadingTimerRef.current = setTimeout(() => setIsLoading(false), 5000);
 
       L.marker([44.94966489416002, 7.773272699380522], { icon: castleIcon })
         .addTo(map)
@@ -86,26 +82,48 @@ const MyMapParco = ({ currentLang }) => {
 
     fetchTrees();
 
+    let watchId = null;
     if (navigator.geolocation) {
-      const watchId = navigator.geolocation.watchPosition(updateUserPosition, onLocationError, {
+      watchId = navigator.geolocation.watchPosition(updateUserPosition, onLocationError, {
         enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 3000,
+        maximumAge: 30000,
+        timeout: 10000,
       });
-      return () => navigator.geolocation.clearWatch(watchId);
     }
-  }, []);
+
+    // Cleanup allo smontaggio: ferma il tracking, azzera il timer e distrugge la
+    // mappa Leaflet (evita "Map container is already initialized" al rientro).
+    return () => {
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (trees.length > 0 && mapRef.current) {
+      // Ripulisci i marker precedenti prima di ridisegnarli: evita i duplicati
+      // che si impilavano ad ogni cambio lingua.
+      if (treesLayerRef.current) {
+        treesLayerRef.current.clearLayers();
+      } else {
+        treesLayerRef.current = L.layerGroup().addTo(mapRef.current);
+      }
+
       trees.forEach(tree => {
+        // Salta gli alberi senza coordinate valide (evita marker rotti)
+        if (tree.latitudine == null || tree.longitudine == null) return;
+
         // Preleva i campi localizzati in base a currentLang
         const treeName = tree[`nome_${currentLang}`] || tree.nome;
         const treeDesc = tree[`descrizione_${currentLang}`] || tree.descrizione;
         const treeSlug = tree[`slug_${currentLang}`] || tree.slug;
 
         const marker = L.marker([tree.latitudine, tree.longitudine], { icon: treeIcon })
-          .addTo(mapRef.current);
+          .addTo(treesLayerRef.current);
 
         marker.bindPopup(`
           <b>${treeName}</b><br>
@@ -162,10 +180,13 @@ const MyMapParco = ({ currentLang }) => {
   };
 
   const updateUserMarker = (latlng, accuracy = 10) => {
+    const hereText = currentLang === 'en'
+      ? `You are here. Accuracy: ${Math.round(accuracy)} m.`
+      : `Sei qui. Precisione: ${Math.round(accuracy)} metri.`;
     if (!userMarkerRef.current) {
       userMarkerRef.current = L.marker(latlng, { icon: visitorIcon })
         .addTo(mapRef.current)
-        .bindPopup(`Sei qui. Precisione: ${Math.round(accuracy)} metri.`);
+        .bindPopup(hereText);
     } else {
       userMarkerRef.current.setLatLng(latlng);
     }
@@ -174,8 +195,14 @@ const MyMapParco = ({ currentLang }) => {
   const updateUserPosition = (position) => {
     const { latitude, longitude, accuracy } = position.coords;
     const newLatLng = [latitude, longitude];
-    setUserPosition(newLatLng);
     updateUserMarker(newLatLng, accuracy);
+    // Centra la mappa sulla posizione dell'utente solo al PRIMO fix GPS,
+    // così poi non "strappa" la vista mentre l'utente esplora la mappa.
+    if (firstFixRef.current && mapRef.current) {
+      firstFixRef.current = false;
+      mapRef.current.setView(newLatLng, 15);
+      setTimeout(() => mapRef.current && mapRef.current.invalidateSize(), 300);
+    }
   };
 
   const onLocationError = (error) => {
@@ -184,7 +211,7 @@ const MyMapParco = ({ currentLang }) => {
 
   return (
     <div style={{ position: 'relative' }}>
-      <div id="map-container" style={{ width: '100%', height: '100vh' }}></div>
+      <div id="map-container"></div>
       {isLoading && (
         <div style={{
           position: 'absolute',

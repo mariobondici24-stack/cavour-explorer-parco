@@ -1,3 +1,0 @@
-AIzaSyC_haMGkkuPsm9S0lIT_Hv8snKVvtZ8K6U
-
-echo REACT_APP_GOOGLE_MAPS_KEY=AIzaSyC_haMGkkuPsm9S0lIT_Hv8snKVvtZ8K6U>> .env

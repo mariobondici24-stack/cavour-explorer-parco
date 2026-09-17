@@ -4,7 +4,6 @@ import axios from 'axios';
 import './App.css';
 import 'font-awesome/css/font-awesome.min.css';
 import 'leaflet/dist/leaflet.css';
-import InstallBanner from './InstallBanner';
 import FooterMenu from './FooterMenuParco';
 import ChatBot from './ChatBot';
 //import Playlist from './Playlist';
@@ -15,7 +14,7 @@ import AdvancedPlayer from './AdvancedPlayer';
 import { getFromCollection } from './FirebaseConfig';
 import VideoSVGHandler from "./VideoSVGHandler";
 import TicketLoginFirebase from './components/TicketLoginFirebase'; // Componente di login
-//import FaceGlassesNo8thWall from './components/FaceGlassesNo8thWall';
+import FaceAR from './components/FaceAR';
 import BussolaBotanicaPage from './components/BussolaBotanicaPage';
 
 import PlantScanner from './components/PlantScanner';
@@ -41,6 +40,16 @@ const App = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [categoryArticles, setCategoryArticles] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [coverDone, setCoverDone] = useState(false);
+  // Cover minima 2.5 secondi — rimuove anche il pre-cover dell'index.html
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setCoverDone(true);
+      const preCover = document.getElementById('pre-cover');
+      if (preCover) preCover.remove();
+    }, 2500);
+    return () => clearTimeout(t);
+  }, []);
   const [isMapVisible, setIsMapVisible] = useState(false);
   const [selectedPage, setSelectedPage] = useState(null);
   const [currentSlug, setCurrentSlug] = useState(null);
@@ -50,6 +59,7 @@ const App = () => {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [plantData,    setPlantData]   = useState(null);
   const [errorMsg,     setErrorMsg]    = useState(null);
+  const [descExpanded, setDescExpanded] = useState(false); // "Leggi di più" descrizione pianta
   
  
   // handler per la Bussola Botanica
@@ -111,6 +121,10 @@ const App = () => {
        Use your device’s camera <br/>to take a photo
        <br/>and identify the plants<br/>
        of Cavour Park
+       <br/><br/>
+       <span style={{ fontSize: '0.9em', fontStyle: 'italic' }}>
+         For best results, take a close-up shot, ideally of the plant’s leaves.
+       </span>
      </>
   )
   : (
@@ -118,6 +132,10 @@ const App = () => {
        Usa la fotocamera del tuo dispositivo per scattare una foto<br/>
        e riconoscere le piante<br/>
        del Parco Cavour
+       <br/><br/>
+       <span style={{ fontSize: '0.9em', fontStyle: 'italic' }}>
+         Per un riconoscimento ottimale, effettua uno scatto ravvicinato, possibilmente delle foglie della pianta.
+       </span>
      </>
   );
   
@@ -318,6 +336,7 @@ const handleClose = () => {
   
   const handlePlantResult = suggestion => {
   setErrorMsg(null);
+  setDescExpanded(false); // reset "Leggi di più" ad ogni nuovo riconoscimento
   setPlantData(suggestion);
 };
 
@@ -328,6 +347,7 @@ const handleClose = () => {
 
   // Switch lingua basato sull'ID e endpoint custom di traduzione
   const switchLanguage = async (lang) => {
+     releaseAudioSession(); // libera sessione audio iOS prima del cambio lingua
      console.log("Switch language triggered, target lang:", lang);
      setCurrentLang(lang);
      setIsLoading(true);
@@ -397,6 +417,7 @@ if (currentView === 'bussola') {
   };
 
   const handleMenuItemClick = async (url) => {
+     releaseAudioSession(); // libera sessione audio iOS prima di navigare
      setSelectedPage(null);
      setCurrentSlug(null);
      setIsMapVisible(false);
@@ -466,6 +487,61 @@ if (currentView === 'bussola') {
      }
      setIsMenuOpen(false);
      setIsLoading(false);
+  };
+
+  // Intercetta i click sui link DENTRO il contenuto WordPress renderizzato
+  // (es. immagini della guida collegate a una pagina). Se il link punta a una
+  // pagina interna del sito, la apre DENTRO la PWA invece di far uscire il
+  // browser sul tema WordPress. Fallback totale: se la pagina non è
+  // risolvibile, lascia la navigazione normale (= comportamento attuale).
+  const handleContentLinkClick = (e) => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return;
+
+    let url;
+    try { url = new URL(href, window.location.origin); } catch { return; }
+
+    const WP_HOST = 'francescor65.sg-host.com';
+    const isInternal = url.hostname === window.location.hostname || url.hostname === WP_HOST;
+    const isAsset = /\/wp-content\//.test(url.pathname)
+      || /\.(jpe?g|png|gif|webp|svg|pdf|zip|mp3|mp4)$/i.test(url.pathname);
+
+    // Link esterni o file: nessuna modifica, comportamento normale del browser.
+    if (!isInternal || isAsset) return;
+
+    const slug = url.pathname.split('/').filter(Boolean).pop();
+    if (!slug) return; // root o URL senza slug: lascia fare al browser
+
+    e.preventDefault();
+    (async () => {
+      try {
+        const pageRes = await axios.get(`/wp-json/wp/v2/pages?slug=${slug}&lang=${currentLang}`);
+        if (pageRes.data.length > 0) {
+          releaseAudioSession();
+          setSelectedPage(pageRes.data[0]);
+          setCurrentSlug(pageRes.data[0].slug);
+          setIsMapVisible(false);
+          setCurrentView('page');
+          return;
+        }
+        const postRes = await axios.get(`/wp-json/wp/v2/posts?slug=${slug}&lang=${currentLang}`);
+        if (postRes.data.length > 0) {
+          releaseAudioSession();
+          setSelectedPage(postRes.data[0]);
+          setCurrentSlug(postRes.data[0].slug);
+          setIsMapVisible(false);
+          setCurrentView('article');
+          return;
+        }
+        // Non trovato come pagina/articolo → fallback: apri normalmente (come oggi)
+        window.location.href = href;
+      } catch (err) {
+        // Errore di rete → fallback: comportamento attuale
+        window.location.href = href;
+      }
+    })();
   };
 
   const toggleMenu = () => {
@@ -580,6 +656,42 @@ setIsMenuOpen(false);
      };
   }, []);
 
+  // Ferma tutti gli audio quando si cambia sezione (fix iOS AudioContext)
+  // Ferma solo gli audio in riproduzione al cambio sezione (fix iOS — non interrompere il preload)
+  useEffect(() => {
+    const audios = document.querySelectorAll('audio');
+    audios.forEach((audio) => { if (!audio.paused) audio.pause(); });
+  }, [currentView]);
+
+  // iOS: gli <audio> nativi NON scaricano l'mp3 finché non tocchi play, quindi
+  // al primo ascolto c'è ritardo/"nessun audio". Al caricamento di ogni pagina
+  // forziamo preload="auto" + load() per invitare iOS a precaricarli.
+  // Best-effort: su WiFi funziona bene, su cellulare iOS può ignorarlo.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      document.querySelectorAll('.page-content audio').forEach((audio) => {
+        try {
+          if (audio.preload !== 'auto') audio.preload = 'auto';
+          audio.load();
+        } catch (e) {}
+      });
+    }, 0);
+    return () => clearTimeout(t);
+  }, [selectedPage, currentView]);
+
+  // Fix iOS PWA: libera sessione audio iOS prima di navigare/cambiare lingua
+  // Resetta src + load() cancella richiesta di rete pendente e rilascia il lock iOS
+  const releaseAudioSession = () => {
+    document.querySelectorAll('audio').forEach(audio => {
+      try {
+        audio.pause();
+        audio.src = '';
+        audio.load();
+      } catch (e) {}
+    });
+  };
+
+
   useEffect(() => {
      const loadCronologiaData = async () => {
        const cronologiaData = await getFromCollection();
@@ -588,29 +700,26 @@ setIsMenuOpen(false);
      loadCronologiaData();
   }, []);
 
-  useEffect(() => {
-     const handlePageShow = (event) => {
-       if (event.persisted) {
-         window.location.reload();
-       }
-     };
-     window.addEventListener('pageshow', handlePageShow);
-     return () => window.removeEventListener('pageshow', handlePageShow);
-  }, []);
+  // NOTA (30/07/2026): rimosso il vecchio handler `pageshow` che faceva
+  // window.location.reload() quando la pagina veniva ripristinata dal bfcache
+  // (rientro nella PWA lasciata idle). Su iOS standalone quel reload forzato
+  // lasciava l'app bloccata sull'immagine cover iniziale (#pre-cover mai rimosso).
+  // Senza reload, al rientro la PWA riprende lo stato esistente senza freeze.
 
   return (
   
      <AudioProvider>
-       {isLoading && (
-         <div className="loading-screen">
+       {!coverDone && (
+         <div style={{
+           position: 'fixed', inset: 0, zIndex: 99999,
+           background: '#000',
+           display: 'flex', alignItems: 'center', justifyContent: 'center',
+         }}>
            <img
-             src="https://francescor65.sg-host.com/wp-content/reactpress/apps/my-app/build/logo512.png"
-             alt="Logo"
-             className="loading-logo"
+             src="/assets/cavour-explorer-cover.png"
+             alt="Cavour Explorer"
+             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
            />
-           <h1 className="loading-text">
-             Cavour <span className="app-title-explorer">explorer</span>
-           </h1>
          </div>
        )}
 
@@ -622,8 +731,6 @@ setIsMenuOpen(false);
        {/* Una volta che l'accesso è concesso, mostra il resto della PWA */}
        {!isLoading && accessGranted && (
          <div className="container">
-           <InstallBanner />
-      
      {scannerOpen && ReactDOM.createPortal(
      <div
   className="scanner-modal-overlay"
@@ -643,22 +750,28 @@ setIsMenuOpen(false);
      setErrorMsg(null);
     }}
   >✕</button>
-     
-   
+
+     <div className="scanner-modal-scroll">
      <h2 className="modal-title">{modalTitle}</h2>
      
    
    {errorMsg ? (
   <>
-   <p>Errore: {errorMsg}</p>
+   <p>{errorMsg}</p>
    <button className="btn-retry" onClick={() => setErrorMsg(null)}>
      Riprova
    </button>
   </>
 ) : plantData ? (
   <>
+   {plantData.similar_images?.[0]?.url && (
+     <img
+       src={plantData.similar_images[0].url}
+       alt="Pianta simile"
+       style={{ width:'100%', borderRadius:8, marginBottom:12 }}
+     />
+   )}
    <p><strong>{labelName}:</strong> {plantData.plant_name}</p>
-<p><strong>{labelProbability}:</strong> {(plantData.probability*100).toFixed(1)}%</p>
 {plantData.plant_details?.common_names?.length > 0 && (
   <p>
      <strong>{labelCommonNames}:</strong>{' '}
@@ -667,19 +780,34 @@ setIsMenuOpen(false);
 )}
 
 
-   {plantData.wiki_description?.value && (
-     <p>{plantData.wiki_description.value}</p>
-   )}
-   {plantData.similar_images?.[0]?.url && (
-     <img
-       src={plantData.similar_images[0].url}
-       alt="Pianta simile"
-       style={{ width:'100%', borderRadius:8, marginTop:10 }}
-     />
+   {plantData.plant_details?.wiki_description?.value && (
+     <p>
+       {descExpanded || plantData.plant_details.wiki_description.value.length <= 300
+         ? plantData.plant_details.wiki_description.value
+         : plantData.plant_details.wiki_description.value.slice(0, 300).trimEnd() + '… '}
+       {plantData.plant_details.wiki_description.value.length > 300 && (
+         <button
+           onClick={() => setDescExpanded(v => !v)}
+           style={{
+             background: 'none',
+             border: 'none',
+             padding: 0,
+             color: '#2e7d32',
+             fontWeight: 600,
+             cursor: 'pointer',
+             textDecoration: 'underline',
+           }}
+         >
+           {descExpanded
+             ? (currentLang === 'en' ? 'Read less' : 'Leggi meno')
+             : (currentLang === 'en' ? 'Read more' : 'Leggi di più')}
+         </button>
+       )}
+     </p>
    )}
   </>
-  
-  
+
+
 ) : (
 
 <> 
@@ -688,7 +816,7 @@ setIsMenuOpen(false);
 </p>
 
    <PlantScanner
-   apiKey="GAAkj23WdMpVXBCLgD6rzjNRolnpOcYdNHMqu5l5UBePPDnjSQ"
+   apiKey="07zfiO917q0kM3KxPuo5ohCpXl3ClwzVxpLD8bJ2UKlI2YnOkp"
     scanLabel={currentLang === 'en'
      ? 'Scan and identify'
     : 'Scatta e riconosci'}
@@ -696,6 +824,7 @@ setIsMenuOpen(false);
        ? 'Analyzing…'
        : 'Analisi in corso…'}
      lang={currentLang}
+     maxScans={50}
      onResult={handlePlantResult}
      onError={handlePlantError}
    />
@@ -704,6 +833,7 @@ setIsMenuOpen(false);
   
 )}
 
+     </div>
      </div>
   </div>,
   document.body
@@ -862,22 +992,7 @@ setIsMenuOpen(false);
 
              {currentView === 'map' && isMapVisible && (
                <Suspense fallback={<div>Caricamento mappa...</div>}>
-         <div style={{ position: 'relative' }}>
                  <MyMapParco currentLang={currentLang} />
-           
-           <div className="scan-button-container">
-           <button
-                 className="fab-scanner-btn"
-                 onClick={() => setScannerOpen(true)}
-                 title={scanLabel}
-                   >
-                 <FaCamera size={24} />
-                 <span style={{ marginLeft: 8 }}>{scanLabel}</span>
-               </button>
-         </div>
-               </div>
-         
-         
                </Suspense>
              )}
 
@@ -889,7 +1004,7 @@ setIsMenuOpen(false);
 
              {currentView === 'page' && selectedPage && (
                <div className="content-container">
-                 <div className="page-content">
+                 <div className="page-content" onClick={handleContentLinkClick}>
                    <h1 dangerouslySetInnerHTML={{ __html: selectedPage.title.rendered }} />
                    <div dangerouslySetInnerHTML={{ __html: selectedPage.content.rendered }} />
                  </div>
@@ -899,7 +1014,7 @@ setIsMenuOpen(false);
         
              {currentView === 'article' && selectedPage && (
                <div className="content-container">
-                 <div className="page-content">
+                 <div className="page-content" onClick={handleContentLinkClick}>
                    <h3 dangerouslySetInnerHTML={{ __html: selectedPage.title.rendered }} />
                    {selectedPage.date && (
                      <p className="article-date">
@@ -917,9 +1032,16 @@ setIsMenuOpen(false);
              
              {currentView === 'quotes' && <QuotesCarousel currentLang={currentLang} />}
 
+             {currentView === 'faceglasses' && (
+               <FaceAR
+                 modelUrl="/assets/models/occhialini.glb"
+                 onClose={() => setCurrentView('page')}
+               />
+             )}
+
              {currentView === 'premio-cavour' && selectedPage && (
                <div className="content-container">
-                 <div className="page-content">
+                 <div className="page-content" onClick={handleContentLinkClick}>
                    <h1 dangerouslySetInnerHTML={{ __html: selectedPage.title.rendered }} />
                    <div dangerouslySetInnerHTML={{ __html: selectedPage.content.rendered }} />
                  </div>
@@ -952,13 +1074,7 @@ setIsMenuOpen(false);
            /*onPremioCavourIconClick={toggleFaceGlasses}*/
            /*onPremioCavourIconClick={() => openExternalLink('https://mariobondici.8thwall.app/memoriale-cavour/')}*/
            
-           onARIconClick={() =>
-                 window.open(
-                 'https://mariobondici.8thwall.app/memoriale-cavour/',
-                 '_blank',
-                 'noopener,noreferrer'
-                   )
-}
+           onARIconClick={toggleFaceGlasses}
            onScanIconClick={() => setScannerOpen(true)}
            
            

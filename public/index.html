@@ -9,6 +9,16 @@
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
 
+    <!-- Importmap per MindAR Face AR (deve stare prima di qualsiasi script module) -->
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.147.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.147.0/examples/jsm/"
+      }
+    }
+    </script>
+
     <!-- Includi A-Frame -->
     <script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
     <!-- Script per AR.js in modalità location-based -->
@@ -21,16 +31,23 @@
 
 
 
-    <title>Fondazione Cavour</title>
+<title>Fondazione Cavour</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet" />
   </head>
   <body>
   <script
     async defer
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyC_haMGkkuPsm9S0lIT_Hv8snKVvtZ8K6U">
   </script>
-  
-  
+
     <noscript>You need to enable JavaScript to run this app.</noscript>
+    <!-- Cover iniziale: visibile prima che React si monti -->
+    <div id="pre-cover" style="position:fixed;inset:0;z-index:999999;background:#000;">
+      <img src="/assets/cavour-explorer-cover.png" alt="Cavour Explorer"
+        style="width:100%;height:100%;object-fit:cover;" />
+    </div>
     <div id="root"></div>
   </body>
 </html>

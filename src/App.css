@@ -482,6 +482,9 @@ audio {
   font-size: 1.2em;
   color: #333;
   margin: 0;
+  font-family: "Roboto", sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.3px;
 }
 
 .app-title-explorer {
@@ -731,6 +734,18 @@ video::-webkit-media-controls-fullscreen-button {
   width: 360px;
   padding: 20px;
   position: relative;
+  max-height: 90vh;          /* fallback per browser senza dvh */
+  max-height: 90dvh;         /* iOS: esclude le barre di Safari (dynamic viewport) */
+}
+
+/* area del contenuto che scorre: così la ✕ (fuori da qui) resta sempre visibile.
+   max-height ESPLICITA (non flex) perché su iOS/Safari il flex non crea un
+   contesto di scroll affidabile → altrimenti il testo lungo resta tagliato. */
+.scanner-modal-scroll {
+  max-height: 75vh;          /* fallback per browser senza dvh */
+  max-height: 75dvh;         /* iOS: altezza reale, esclude barre Safari */
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;  /* scroll fluido con momentum su iOS */
 }
 
 /* il “✕” in alto a destra, grande e bianco su cerchietto scuro */
@@ -816,6 +831,13 @@ video::-webkit-media-controls-fullscreen-button {
   height: 24px;
 }
 
+
+/* mappa Parco a tutta altezza — dvh esclude le barre di Safari su iOS (no taglio) */
+#map-container {
+  width: 100%;
+  height: 100vh;   /* fallback per browser senza dvh */
+  height: 100dvh;
+}
 
 .leaflet-control-container .leaflet-top,
 .leaflet-control-container .leaflet-bottom {

@@ -7,7 +7,11 @@ import {
   addDoc,
   getDocs,
   query,
-  where
+  where,
+  doc,
+  getDoc,
+  setDoc,
+  increment
 } from 'firebase/firestore';
 import axios from 'axios';
 
@@ -100,5 +104,35 @@ const getFromCollection = async () => {
   return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 };
 
+// ── Contatore riconoscimenti Plant.id per biglietto ─────────────────────────
+// Ogni biglietto può fare al massimo PLANT_SCAN_LIMIT riconoscimenti.
+// Il contatore è salvato nel campo `plantScans` del documento del biglietto
+// (collezione 'biglietti'), così segue il codice e non il dispositivo.
+const PLANT_SCAN_LIMIT = 50;
+
+// Legge quanti riconoscimenti ha già fatto il biglietto. Fail-open a 0 in caso
+// di errore, per non bloccare il visitatore se Firestore non risponde.
+const getPlantScanCount = async (code) => {
+  if (!code) return 0;
+  try {
+    const snap = await getDoc(doc(db, 'biglietti', code));
+    if (!snap.exists()) return 0;
+    return snap.data().plantScans || 0;
+  } catch (e) {
+    console.warn('Errore lettura contatore riconoscimenti:', e);
+    return 0;
+  }
+};
+
+// Incrementa atomicamente il contatore del biglietto (merge: crea il campo se assente).
+const incrementPlantScanCount = async (code) => {
+  if (!code) return;
+  try {
+    await setDoc(doc(db, 'biglietti', code), { plantScans: increment(1) }, { merge: true });
+  } catch (e) {
+    console.warn('Errore incremento contatore riconoscimenti:', e);
+  }
+};
+
 // Esportiamo Firestore e le funzioni necessarie
-export { db, getFromCollection };
+export { db, getFromCollection, getPlantScanCount, incrementPlantScanCount, PLANT_SCAN_LIMIT };

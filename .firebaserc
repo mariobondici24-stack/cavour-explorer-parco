@@ -1,7 +1,6 @@
 {
   "projects": {
-    "default": "memoriale-cavour",
-    "staging": "parcocavour"
+    "default": "parcocavour"
   },
   "targets": {},
   "etags": {},
